@@ -348,6 +348,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     ))}
                   </div>
                 )}
+
+                <p className="text-[10px] text-[#9CA3AF] pt-1 border-t border-[#2A2E35]">
+                  Status: Off-chain only. When Avalanche Fuji achievement contracts are deployed, only non-identifying credential hashes will be anchored on-chain — names, registration numbers, and grades stay private off-chain.
+                </p>
               </div>
             </>
           )}

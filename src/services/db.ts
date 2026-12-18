@@ -132,7 +132,6 @@ export const DEFAULT_ADMIN_1: UserProfile = {
   name: "System Administrator 1",
   studentId: "CEM-Admin1",
   regNumber: "CEM-Admin1",
-  password: "1234567890",
   role: "admin",
   major: "System Architecture",
   year: "System Administrator",
@@ -165,7 +164,6 @@ export const DEFAULT_ADMIN_2: UserProfile = {
   name: "System Administrator 2",
   studentId: "CEM-Admin2",
   regNumber: "CEM-Admin2",
-  password: "1234567890",
   role: "admin",
   major: "System Control & Security",
   year: "System Administrator",
@@ -328,13 +326,14 @@ export async function registerStudent(
   };
 
   await db.put('users', newUser);
-  await db.put('userProfile', newUser, 'current');
+  const { password: _omittedPassword, ...sessionUser } = newUser;
+  await db.put('userProfile', sessionUser, 'current');
   localStorage.setItem('campus_active_user_id', newId);
 
   await addSystemLog('USER_REGISTERED', `Student registered: ${fullName} (${cleanReg})`, cleanReg);
   await recordUserActivity(newId, 'Account Registered', `Created new student account for ${fullName} (${cleanReg})`);
 
-  return newUser;
+  return sessionUser;
 }
 
 export async function loginUser(regNumber: string, password: string): Promise<UserProfile> {
@@ -348,6 +347,10 @@ export async function loginUser(regNumber: string, password: string): Promise<Us
 
   if (!user) {
     throw new Error('Invalid Registration Number or Password.');
+  }
+
+  if (user.role === 'admin') {
+    throw new Error('Administrator accounts must authenticate through the server-verified Admin tab.');
   }
 
   if (user.password && user.password !== password) {
@@ -368,13 +371,41 @@ export async function loginUser(regNumber: string, password: string): Promise<Us
   };
 
   await db.put('users', updatedUser);
-  await db.put('userProfile', updatedUser, 'current');
+  const { password: _omittedPassword, ...sessionUser } = updatedUser;
+  await db.put('userProfile', sessionUser, 'current');
   localStorage.setItem('campus_active_user_id', updatedUser.id);
 
   await addSystemLog('USER_LOGIN', `User logged in: ${updatedUser.name} [${updatedUser.role}]`, updatedUser.regNumber);
   const logged = await recordUserActivity(updatedUser.id, 'Logged In', `Logged into Campus Ecosystem as ${updatedUser.role}`);
 
-  return logged || updatedUser;
+  return logged || sessionUser;
+}
+
+export async function activateVerifiedAdminSession(adminProfile: {
+  id: string;
+  name: string;
+  regNumber: string;
+}): Promise<UserProfile> {
+  const db = await getDB();
+  const existing = await db.get('users', adminProfile.id);
+  const base = adminProfile.id === 'admin-002' ? DEFAULT_ADMIN_2 : DEFAULT_ADMIN_1;
+  const { password: _removed, ...safeBase } = existing || base;
+  const updatedAdmin: UserProfile = {
+    ...safeBase,
+    id: adminProfile.id,
+    name: adminProfile.name,
+    studentId: adminProfile.regNumber,
+    regNumber: adminProfile.regNumber,
+    role: 'admin',
+    status: 'active',
+    lastLogin: new Date().toISOString(),
+  };
+
+  await db.put('users', updatedAdmin);
+  await db.put('userProfile', updatedAdmin, 'current');
+  localStorage.setItem('campus_active_user_id', updatedAdmin.id);
+  await addSystemLog('ADMIN_LOGIN', `Server-verified administrator login: ${updatedAdmin.name}`, updatedAdmin.regNumber);
+  return updatedAdmin;
 }
 
 export async function registerStaff(

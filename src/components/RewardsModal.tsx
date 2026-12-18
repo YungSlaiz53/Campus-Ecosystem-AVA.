@@ -224,6 +224,10 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({
             )
           )}
         </div>
+
+        <p className="mt-4 pt-3 border-t border-[#2A2E35] text-[10px] text-[#9CA3AF] leading-relaxed">
+          Campus Reward Points are off-chain campus points for perks and passes. They are not cryptocurrency and are not automatically converted into AVAX or on-chain tokens.
+        </p>
       </div>
     </div>
   );

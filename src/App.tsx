@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ModuleId, UserProfile, AiConfig } from './types';
 import { INITIAL_USER } from './data/mockData';
 import { seedInitialData, getUserProfile, logoutUser, updateUserProfile } from './services/db';
+import { getAdminSessionToken, logoutServerSession } from './services/authSession';
 import { getAiConfig, checkAiHealth } from './services/aiService';
 
 import { Header } from './components/Header';
@@ -51,13 +52,21 @@ export default function App() {
       const u = await getUserProfile();
 
       if (u) {
-        setUser(u);
-        setIsAuthenticated(true);
-        setIsAuthModalOpen(false);
-        if (u.role === 'admin') {
-          setActiveModule('admin');
-        } else if (u.role === 'maintenance') {
-          setActiveModule('maintenance');
+        if (u.role === 'admin' && !getAdminSessionToken()) {
+          // Require fresh server-side verification for admin sessions after page reload
+          await logoutUser();
+          setUser(null);
+          setIsAuthenticated(false);
+          setIsAuthModalOpen(false);
+        } else {
+          setUser(u);
+          setIsAuthenticated(true);
+          setIsAuthModalOpen(false);
+          if (u.role === 'admin') {
+            setActiveModule('admin');
+          } else if (u.role === 'maintenance') {
+            setActiveModule('maintenance');
+          }
         }
       } else {
         setUser(null);
@@ -92,6 +101,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    await logoutServerSession();
     await logoutUser();
     setIsAuthenticated(false);
     setUser(null);

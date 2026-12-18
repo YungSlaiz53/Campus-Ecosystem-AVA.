@@ -15,7 +15,17 @@ import {
   UserPlus
 } from 'lucide-react';
 import { UserProfile } from '../types';
-import { registerStudent, registerStaff, loginUser } from '../services/db';
+import {
+  registerStudent,
+  registerStaff,
+  loginUser,
+  activateVerifiedAdminSession
+} from '../services/db';
+import {
+  fetchAdminAuthStatus,
+  loginAdminOnServer,
+  setupInitialAdminPassword
+} from '../services/authSession';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -50,9 +60,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
-  // Admin Login State
-  const [adminRegNumber, setAdminRegNumber] = useState('');
+  // Admin Login / First-Run Setup State
+  const [adminRegNumber, setAdminRegNumber] = useState('CEM-Admin1');
   const [adminPassword, setAdminPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [adminSetupRequired, setAdminSetupRequired] = useState<boolean | null>(null);
+  const [adminEnvConfigured, setAdminEnvConfigured] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (!isOpen || tab !== 'admin') return;
+    let active = true;
+    fetchAdminAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setAdminSetupRequired(status.setupRequired);
+        setAdminEnvConfigured(status.envConfigured);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAdminSetupRequired(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, tab]);
 
   // Staff State
   const [staffMode, setStaffMode] = useState<'register' | 'login'>('register');
@@ -199,19 +230,52 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleAdminSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+    if (adminPassword.length < 8) {
+      setErrorMsg('Administrator password must be at least 8 characters.');
+      return;
+    }
+    if (adminPassword !== adminConfirmPassword) {
+      setErrorMsg('Administrator passwords do not match.');
+      return;
+    }
+    try {
+      setIsLoading(true);
+      const { user: serverAdmin } = await setupInitialAdminPassword(adminRegNumber, adminPassword);
+      const localProfile = await activateVerifiedAdminSession(serverAdmin);
+      setAdminSetupRequired(false);
+      setSuccessMsg(`Administrator password configured and verified: ${localProfile.name}`);
+      setTimeout(() => {
+        onLoginSuccess(localProfile);
+        onClose();
+      }, 800);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Administrator setup failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
     try {
       setIsLoading(true);
-      const user = await loginUser(adminRegNumber, adminPassword);
-      setSuccessMsg(`Administrator Access Granted: ${user.name}`);
+      const { user: serverAdmin } = await loginAdminOnServer(adminRegNumber, adminPassword);
+      const localProfile = await activateVerifiedAdminSession(serverAdmin);
+      setSuccessMsg(`Administrator Access Granted: ${localProfile.name}`);
       setTimeout(() => {
-        onLoginSuccess(user);
+        onLoginSuccess(localProfile);
         onClose();
       }, 800);
     } catch (err: any) {
+      if (err?.message?.toLowerCase().includes('not configured')) {
+        setAdminSetupRequired(true);
+      }
       setErrorMsg(err.message || 'Admin login failed.');
     } finally {
       setIsLoading(false);
@@ -492,50 +556,112 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </form>
           )}
 
-          {/* System Admin Login */}
+          {/* System Admin Login / One-Time Setup */}
           {tab === 'admin' && (
-            <form onSubmit={handleAdminLogin} className="space-y-4">
-              <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300">
-                System Administrator Portal • Configure system, manage staff approvals & system logs.
-              </div>
+            adminSetupRequired ? (
+              <form onSubmit={handleAdminSetup} className="space-y-4">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
+                  <strong>First-Run Admin Setup:</strong> No server <code className="text-[#F5C518]">ADMIN_PASSCODE</code> is configured yet. Create your administrator password below to lock this bootstrap route (hashed server-side with scrypt). For production, set <code className="text-[#F5C518]">ADMIN_PASSCODE</code> in Settings → Secrets.
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
-                  Admin ID / Registration Number
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. CEM-Admin1 or CEM-Admin2"
-                  value={adminRegNumber}
-                  onChange={(e) => setAdminRegNumber(e.target.value.toUpperCase())}
-                  className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
+                    Admin ID
+                  </label>
+                  <select
+                    value={adminRegNumber}
+                    onChange={(e) => setAdminRegNumber(e.target.value)}
+                    className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="CEM-Admin1">CEM-Admin1</option>
+                    <option value="CEM-Admin2">CEM-Admin2</option>
+                  </select>
+                </div>
 
-              <div>
-                <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
-                  Admin Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter administrator password"
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
+                    New Admin Password (min 8 chars)
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="Choose a strong password"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
+                  />
+                </div>
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-sm transition-all shadow-lg shadow-purple-600/20 flex items-center justify-center gap-2"
-              >
-                <Shield className="w-4 h-4" />
-                <span>{isLoading ? 'Authenticating...' : 'Enter Administrator Dashboard'}</span>
-              </button>
-            </form>
+                <div>
+                  <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
+                    Confirm Admin Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    placeholder="Repeat password"
+                    value={adminConfirmPassword}
+                    onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                    className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-sm transition-all shadow-lg shadow-purple-600/20 flex items-center justify-center gap-2"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>{isLoading ? 'Setting Up...' : 'Claim & Enter Admin Dashboard'}</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleAdminLogin} className="space-y-4">
+                <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20 text-xs text-purple-300">
+                  System Administrator Portal • Verified on the server via Bearer session token
+                  {adminEnvConfigured ? ' (ADMIN_PASSCODE active).' : '.'}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
+                    Admin ID / Registration Number
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. CEM-Admin1 or CEM-Admin2"
+                    value={adminRegNumber}
+                    onChange={(e) => setAdminRegNumber(e.target.value.toUpperCase())}
+                    className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#9CA3AF] uppercase tracking-wider mb-1.5">
+                    Admin Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    placeholder="Enter administrator password"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    className="w-full bg-[#0B0D11] border border-[#2A2E35] rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-sm transition-all shadow-lg shadow-purple-600/20 flex items-center justify-center gap-2"
+                >
+                  <Shield className="w-4 h-4" />
+                  <span>{isLoading ? 'Authenticating...' : 'Enter Administrator Dashboard'}</span>
+                </button>
+              </form>
+            )
           )}
 
           {/* Maintenance / Staff Portal */}
